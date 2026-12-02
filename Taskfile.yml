@@ -1,0 +1,18 @@
+version: '3'
+
+tasks:
+  up:
+    desc: Build and start Docker Compose services
+    cmds:
+      - docker compose up --build -d
+
+  down:
+    desc: Stop services and delete volumes, including SQLite data
+    cmds:
+      - docker compose down -v
+
+  restart:
+    desc: Delete volumes, then rebuild and start services
+    cmds:
+      - task: down
+      - task: up

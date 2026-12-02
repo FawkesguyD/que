@@ -1,0 +1,29 @@
+{
+  "schedule": {
+    "planning_weeks": 2,
+    "days": {
+      "monday": {
+        "notification": "08:00",
+        "attendance_notification": "08:28",
+        "start": "08:30",
+        "lock": "09:00",
+        "end": "15:30"
+      }
+    }
+  },
+  "groups": [
+    {"id": 1, "members": [
+      {"user_id": 101, "telegram_id": 0, "full_name": "Ivan Ivanov", "telegram_username": "ivanov", "role": "commander"},
+      {"user_id": 102, "telegram_id": 0, "full_name": "Petr Petrov", "telegram_username": "petrov", "role": "member"}
+    ]},
+    {"id": 2, "members": [
+      {"user_id": 103, "telegram_id": 0, "full_name": "Alexey Smirnov", "telegram_username": "smirnov", "role": "commander"},
+      {"user_id": 104, "telegram_id": 0, "full_name": "Dmitry Volkov", "telegram_username": "volkov", "role": "member"}
+    ]},
+    {"id": 3, "members": [
+      {"user_id": 105, "telegram_id": 0, "full_name": "Maxim Kuznetsov", "telegram_username": "kuznetsov", "role": "commander"},
+      {"user_id": 106, "telegram_id": 0, "full_name": "Andrey Popov", "telegram_username": "popov", "role": "member"}
+    ]}
+  ],
+  "admin": {"user_id": 107, "telegram_id": 0, "full_name": "Sergey Orlov", "telegram_username": "orlov"}
+}

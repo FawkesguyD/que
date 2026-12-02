@@ -1,0 +1,25 @@
+services:
+  duty-bot:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - .env
+    environment:
+      DB_PATH: /data/duty.db
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: ./config.json
+        target: /app/config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - duty-data:/data
+
+volumes:
+  duty-data:
