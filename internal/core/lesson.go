@@ -155,6 +155,11 @@ func selectAssignment(ctx context.Context, tx LessonTx, l *Lesson, a Attendance)
 	if err != nil {
 		return err
 	}
+	applyAssignment(l, q, a)
+	return nil
+}
+
+func applyAssignment(l *Lesson, q QueueState, a Attendance) {
 	var manual *Duty
 	if l.AssignmentType == "manual" {
 		manual = l.Duty
@@ -168,7 +173,6 @@ func selectAssignment(ctx context.Context, tx LessonTx, l *Lesson, a Attendance)
 	default:
 		l.AssignmentType = "automatic"
 	}
-	return nil
 }
 
 func snapshot(v any) string {

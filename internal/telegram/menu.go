@@ -38,7 +38,7 @@ func dateLabel(w core.LessonWindow) string {
 
 func canManage(u User) bool { return u.Role == "admin" || u.Role == "commander" }
 
-func (b *Bot) home(u User, entries []core.ScheduleEntry, now time.Time) (string, *keyboard) {
+func (b *Bot) home(ctx context.Context, u User, entries []core.ScheduleEntry, now time.Time) (string, *keyboard) {
 	text := "Дежурства"
 	if b.app.TestMode {
 		text = fmt.Sprintf("Тестовый режим: %s (%s, user_id %d)\n\n%s", u.Name, u.Role, u.ID, text)
@@ -50,9 +50,77 @@ func (b *Bot) home(u User, entries []core.ScheduleEntry, now time.Time) (string,
 	if b.app.TestMode {
 		k.Rows = append(k.Rows, []button{{"Тестовые сообщения", "ui:test_messages"}})
 	}
+	if u.Role == "admin" {
+		var upcoming []core.ScheduleEntry
+		for _, e := range entries {
+			if now.Before(e.Window.Start) && e.Lesson.Status != "cancelled" && e.Lesson.Status != "completed" {
+				upcoming = append(upcoming, e)
+				if len(upcoming) == 2 {
+					break
+				}
+			}
+		}
+		if len(upcoming) == 0 {
+			return text + "\n\nНет предстоящих занятий.", k
+		}
+		k.Rows = append(k.Rows, []button{{"Посещаемость · " + dateLabel(upcoming[0].Window), "ui:attendance:" + windowDate(upcoming[0].Window)}})
+		return text + "\n\n" + b.adminUpcoming(ctx, u.ID, upcoming[0], upcoming[1:]), k
+	}
 	targets := attendanceTargets(entries, now)
-	if len(targets) > 0 {
-		text += "\nБлижайшее: " + b.scheduleLine(targets[0])
+	var upcoming []core.LessonWindow
+	if canManage(u) {
+		for _, e := range entries {
+			if now.Before(e.Window.Start) && e.Lesson.Status != "cancelled" && e.Lesson.Status != "completed" {
+				upcoming = append(upcoming, e.Window)
+				if len(upcoming) == 2 {
+					break
+				}
+			}
+		}
+	}
+	if u.Role == "member" || u.Role == "commander" {
+		next := "В текущем расписании дежурства нет."
+		foundDuty := false
+		for _, e := range entries {
+			if !now.Before(e.Window.Start) || e.Lesson.Status == "cancelled" || e.Lesson.Status == "completed" {
+				continue
+			}
+			duty := e.Lesson.Duty
+			if foundDuty || duty == nil || (u.Role == "member" && duty.UserID != u.ID) || (u.Role == "commander" && duty.GroupID != u.GroupID) {
+				continue
+			}
+			foundDuty = true
+			next = dateLabel(e.Window)
+			if u.Role == "commander" {
+				next += " · " + b.userName(duty.UserID)
+			}
+			if e.Lesson.Status == "locked" {
+				next += " · подтверждено"
+			} else {
+				next += " · предварительно"
+			}
+		}
+		if u.Role == "member" {
+			text += "\n\nМоё следующее дежурство\n" + next
+		} else {
+			text += fmt.Sprintf("\n\nГруппа %d\nСледующее дежурство\n%s", u.GroupID, next)
+		}
+	}
+	if canManage(u) {
+		text += "\n\nОтсутствия"
+		rows, err := b.app.Service.HomeAbsences(ctx, u.ID, upcoming)
+		if err != nil {
+			text += "\nСводка временно недоступна."
+		} else {
+			text += b.formatHomeAbsences(rows)
+		}
+		var dates []button
+		for _, w := range upcoming {
+			dates = append(dates, button{"Посещаемость · " + dateLabel(w), "ui:attendance:" + windowDate(w)})
+		}
+		if len(dates) != 0 {
+			k.Rows = append(k.Rows, dates)
+		}
 	}
 	if u.Role == "member" {
 		for _, e := range targets {
@@ -62,6 +130,68 @@ func (b *Bot) home(u User, entries []core.ScheduleEntry, now time.Time) (string,
 		}
 	}
 	return text, k
+}
+
+func (b *Bot) adminUpcoming(ctx context.Context, actor int64, current core.ScheduleEntry, later []core.ScheduleEntry) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "Ближайшее: %s\nСледующее: ", b.scheduleLine(current))
+	next := slices.IndexFunc(later, func(e core.ScheduleEntry) bool {
+		return e.Lesson.Status != "cancelled" && e.Lesson.Status != "completed"
+	})
+	if next >= 0 {
+		text.WriteString(b.scheduleLine(later[next]))
+	} else {
+		text.WriteString("нет в расписании")
+	}
+	fmt.Fprintf(&text, "\n\nПосещаемость · %s", dateLabel(current.Window))
+	rows, err := b.app.Service.HomeAbsences(ctx, actor, []core.LessonWindow{current.Window})
+	if err != nil || len(rows) == 0 {
+		return text.String() + "\nСводка временно недоступна."
+	}
+	var total, absent int
+	for _, group := range rows[0].Groups {
+		total += group.Total
+		absent += len(group.MemberIDs)
+	}
+	fmt.Fprintf(&text, "\nВсего: %d · Отсутствуют: %d\n", total, absent)
+	for _, group := range rows[0].Groups {
+		fmt.Fprintf(&text, "\nГр. %d: отсутствуют %d из %d", group.GroupID, len(group.MemberIDs), group.Total)
+	}
+	return text.String()
+}
+
+func (b *Bot) formatHomeAbsences(rows []core.LessonAbsences) string {
+	var text strings.Builder
+	for i, row := range rows {
+		if row.Date == "" {
+			text.WriteString("\n← Нет завершённых занятий")
+			continue
+		}
+		date, err := time.Parse(time.DateOnly, row.Date)
+		if err != nil {
+			continue
+		}
+		arrow := "→"
+		if i == 0 {
+			arrow = "←"
+		}
+		label := dateLabel(core.LessonWindow{Start: date})
+		fmt.Fprintf(&text, "\n%s %s · ", arrow, label)
+		if len(row.Groups) == 0 || len(row.Groups[0].MemberIDs) == 0 {
+			text.WriteString("нет отметок об отсутствии")
+			continue
+		}
+		names := make([]string, 0, len(row.Groups[0].MemberIDs))
+		for _, id := range row.Groups[0].MemberIDs {
+			names = append(names, b.userName(id))
+		}
+		slices.Sort(names)
+		fmt.Fprintf(&text, "%d: %s", len(names), strings.Join(names, ", "))
+	}
+	if len(rows) == 1 {
+		text.WriteString("\n→ Нет предстоящих занятий")
+	}
+	return text.String()
 }
 
 func selfAttendanceOpen(e core.ScheduleEntry, u User, now time.Time) bool {
@@ -110,7 +240,7 @@ func (b *Bot) navigate(ctx context.Context, cb *callback, u User, answer func(st
 	if len(parts) == 2 {
 		switch action {
 		case "home":
-			text, keys := b.home(u, entries, now)
+			text, keys := b.home(ctx, u, entries, now)
 			return show(text, keys, "")
 		case "calendar":
 			return show(b.scheduleText(entries), calendarKeys(entries), "")
@@ -131,14 +261,14 @@ func (b *Bot) navigate(ctx context.Context, cb *callback, u User, answer func(st
 			if !b.app.TestMode {
 				return stale()
 			}
-			for _, entry := range entries {
+			for i, entry := range entries {
 				if now.Before(entry.Window.Lock) && (entry.Lesson.Status == "scheduled" || entry.Lesson.Status == "in_progress") {
 					sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 					defer cancel()
 					if action == "personal_preview" {
 						attendance, err := b.app.Service.AttendanceForLesson(sendCtx, entry.Window)
 						if err == nil {
-							err = b.sendPersonalMorning(sendCtx, cb.Message.Chat.ID, u, entry, attendance)
+							err = b.sendPersonalMorning(sendCtx, cb.Message.Chat.ID, u, entry, entries[i+1:], attendance)
 						}
 						if err != nil {
 							return errors.Join(err, answer("Не удалось отправить персональный алерт."))
@@ -179,6 +309,38 @@ func (b *Bot) navigate(ctx context.Context, cb *callback, u User, answer func(st
 	result := ""
 	var opErr error
 	switch {
+	case u.Role == "admin" && action == "skip_duty" && len(parts) == 4:
+		expected, err := strconv.ParseInt(parts[3], 10, 64)
+		if err != nil || expected <= 0 {
+			return stale()
+		}
+		if err := svc.SkipDuty(ctx, w, u.ID, expected); err != nil {
+			switch {
+			case errors.Is(err, core.ErrDutyChanged):
+				return answer("Дежурный уже изменился. Откройте /menu.")
+			case errors.Is(err, core.ErrLessonState), errors.Is(err, core.ErrForbidden):
+				return answer("Заменить дежурного уже нельзя.")
+			default:
+				return errors.Join(err, answer("Не удалось заменить дежурного."))
+			}
+		}
+		fresh, err := b.schedule(ctx, b.now())
+		if err != nil {
+			return errors.Join(err, answer("Отсутствие отмечено. Проверьте расписание в /menu."))
+		}
+		i := slices.IndexFunc(fresh, func(e core.ScheduleEntry) bool { return e.Lesson.Date == date })
+		if i < 0 {
+			return answer("Отсутствие отмечено.")
+		}
+		ack := "Новый дежурный: " + b.dutyName(fresh[i].Lesson.Duty)
+		if fresh[i].Lesson.Duty == nil {
+			ack = "Отсутствие отмечено. Замены нет."
+		}
+		keys := adminAlertKeys(fresh[i], b.now())
+		if keys == nil {
+			keys = &keyboard{Rows: [][]button{{homeButton}}}
+		}
+		return show("Дежурства\n"+b.adminUpcoming(ctx, u.ID, fresh[i], fresh[i+1:]), keys, ack)
 	case len(parts) == 3 && action == "day":
 	case len(parts) == 3 && (action == "present" || action == "absent"):
 		if u.Role != "member" || !selfAttendanceOpen(e, u, now) || !slices.ContainsFunc(attendanceTargets(entries, now), func(v core.ScheduleEntry) bool { return v.Lesson.Date == date }) {

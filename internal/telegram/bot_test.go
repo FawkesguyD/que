@@ -141,7 +141,7 @@ func TestRunPollingRetriesOffsetsAndAuthorization(t *testing.T) {
 	if strings.Contains(logs.String(), fakeToken) {
 		t.Fatal("token leaked to log")
 	}
-	if len(messages) != 1 || messages[0].ChatID != 701 || !strings.Contains(messages[0].Text, "Ada") {
+	if len(messages) != 1 || messages[0].ChatID != 701 || !strings.Contains(messages[0].Text, "Моё следующее дежурство\nПн 07.12") {
 		t.Fatalf("unexpected private menu: %+v", messages)
 	}
 	var data []string
@@ -372,7 +372,7 @@ func TestMorningPersonalDeliveryUsesRoleAndPrivateChat(t *testing.T) {
 	if p := messages[703]; p.ThreadID != nil || !strings.Contains(p.Text, "Группа 1") || strings.Contains(p.Text, "Eve") || len(p.Keys.Rows) != 0 {
 		t.Fatalf("unexpected commander alert: %+v", p)
 	}
-	if p := messages[705]; p.ThreadID != nil || !strings.Contains(p.Text, "Группа 1") || !strings.Contains(p.Text, "Eve") || len(p.Keys.Rows) != 0 {
+	if p := messages[705]; p.ThreadID != nil || !strings.Contains(p.Text, "Следующее: Пн 14.12") || !strings.Contains(p.Text, "Посещаемость · Пн 07.12") || !strings.Contains(p.Text, "Гр. 1: отсутствуют 0 из 2") || strings.Contains(p.Text, "Посещаемость · Пн 14.12") || !hasMenuButton(p.Keys, "ui:skip_duty:2026-12-07:41") {
 		t.Fatalf("unexpected admin alert: %+v", p)
 	}
 }
@@ -396,7 +396,14 @@ type testRepo struct {
 	lessons       map[string]core.Lesson
 	queues        core.QueueState
 	writes        int
+	history       []core.HistoryEntry
 }
+
+func (r *testRepo) DutyHistory(context.Context, core.HistoryFilter) (core.HistoryResult, error) {
+	return core.HistoryResult{Entries: r.history}, nil
+}
+
+func (*testRepo) RecentAudit(context.Context, int64) ([]core.AuditEntry, error) { return nil, nil }
 
 func (r *testRepo) WithLessonTx(_ context.Context, f func(core.LessonTx) error) error { return f(r) }
 func (*testRepo) Actor(_ context.Context, id int64) (core.RosterPerson, error) {

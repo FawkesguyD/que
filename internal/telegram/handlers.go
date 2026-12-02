@@ -88,7 +88,7 @@ func (b *Bot) handle(ctx context.Context, up update) error {
 	if fields[0] == "/schedule" {
 		return b.send(ctx, m.Chat.ID, b.scheduleText(entries), calendarKeys(entries))
 	}
-	text, keys := b.home(u, entries, now)
+	text, keys := b.home(ctx, u, entries, now)
 	return b.send(ctx, m.Chat.ID, text, keys)
 }
 

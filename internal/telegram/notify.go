@@ -128,7 +128,7 @@ func (b *Bot) Notify(ctx context.Context, w core.LessonWindow, kind string) erro
 				break
 			}
 			recipientCtx, stop := context.WithTimeout(deliveryCtx, 4*time.Second)
-			sendErr := b.sendPersonalMorning(recipientCtx, id, b.app.Users[id], current, attendance)
+			sendErr := b.sendPersonalMorning(recipientCtx, id, b.app.Users[id], current, entries[1:], attendance)
 			stop()
 			if sendErr != nil && b.app.Logger != nil && ctx.Err() == nil {
 				b.app.Logger.Warn("could not send personal morning alert", "error", sendErr)
@@ -138,7 +138,7 @@ func (b *Bot) Notify(ctx context.Context, w core.LessonWindow, kind string) erro
 	return err
 }
 
-func (b *Bot) sendPersonalMorning(ctx context.Context, chatID int64, u User, entry core.ScheduleEntry, attendance core.Attendance) error {
+func (b *Bot) sendPersonalMorning(ctx context.Context, chatID int64, u User, entry core.ScheduleEntry, later []core.ScheduleEntry, attendance core.Attendance) error {
 	var text strings.Builder
 	w := entry.Window
 	fmt.Fprintf(&text, "Утренний алерт · %s", dateLabel(w))
@@ -151,7 +151,10 @@ func (b *Bot) sendPersonalMorning(ctx context.Context, chatID int64, u User, ent
 		if b.now().Before(w.Lock) {
 			keys = &keyboard{Rows: [][]button{voteRow(w, personalVotePrefix)}}
 		}
-	} else if canManage(u) {
+	} else if u.Role == "admin" {
+		text.WriteString("\n\nДежурства\n" + b.adminUpcoming(ctx, u.ID, entry, later))
+		keys = adminAlertKeys(entry, b.now())
+	} else if u.Role == "commander" {
 		for _, group := range b.personalGroupIDs(u) {
 			var absent, pending []string
 			var total int
@@ -178,6 +181,14 @@ func (b *Bot) sendPersonalMorning(ctx context.Context, chatID int64, u User, ent
 		}
 	}
 	return b.send(ctx, chatID, text.String(), keys)
+}
+
+func adminAlertKeys(entry core.ScheduleEntry, now time.Time) *keyboard {
+	if entry.Lesson.Duty == nil || !now.Before(entry.Window.Lock) ||
+		(entry.Lesson.Status != "scheduled" && entry.Lesson.Status != "in_progress") {
+		return nil
+	}
+	return &keyboard{Rows: [][]button{{{"Следующий дежурный", fmt.Sprintf("ui:skip_duty:%s:%d", windowDate(entry.Window), entry.Lesson.Duty.UserID)}}}}
 }
 
 func (b *Bot) personalGroupIDs(u User) []int64 {

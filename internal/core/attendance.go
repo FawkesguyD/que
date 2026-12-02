@@ -8,6 +8,57 @@ import (
 )
 
 var ErrAttendanceStatus = errors.New("invalid attendance status")
+var ErrDutyChanged = errors.New("displayed duty no longer matches current assignment")
+
+// SkipDuty records the displayed assignee's absence and selects a replacement
+// in the same transaction. The member keeps their place in the duty queue.
+func (s *Service) SkipDuty(ctx context.Context, w LessonWindow, actor, expected int64) error {
+	date, err := w.date()
+	if err != nil {
+		return err
+	}
+	return s.repo.WithLessonTx(ctx, func(tx LessonTx) error {
+		person, err := tx.Actor(ctx, actor)
+		if err != nil {
+			return err
+		}
+		if person.Role != "admin" {
+			return ErrForbidden
+		}
+		lesson, err := tx.Lesson(ctx, date)
+		if err != nil {
+			return err
+		}
+		if !beforeLock(lesson, w, s.now()) {
+			return ErrLessonState
+		}
+		q, err := tx.Queues(ctx)
+		if err != nil {
+			return err
+		}
+		a, err := tx.Attendance(ctx, date)
+		if err != nil {
+			return err
+		}
+		applyAssignment(&lesson, q, a)
+		if lesson.Duty == nil || lesson.Duty.UserID != expected {
+			return ErrDutyChanged
+		}
+		before := attendanceChange{expected, a[expected], lesson}
+		next := make(Attendance, len(a)+1)
+		maps.Copy(next, a)
+		next[expected] = "absent"
+		applyAssignment(&lesson, q, next)
+		if err := tx.SaveLesson(ctx, lesson); err != nil {
+			return err
+		}
+		if err := tx.SaveAttendance(ctx, date, expected, "absent"); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, strconv.FormatInt(actor, 10), "attendance.set", date,
+			snapshot(before), snapshot(attendanceChange{expected, "absent", lesson}))
+	})
+}
 
 // AttendanceForLesson returns a detached, unfiltered snapshot for trusted
 // notification code. Missing rows mean present, even for an unsaved lesson.
